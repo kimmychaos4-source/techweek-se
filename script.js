@@ -156,7 +156,6 @@ import * as THREE from 'three';
       catch (e) { rec.state = 'fail'; }
       renderChips(); rebuild();
     }
-    // One AI request after the complete drop/selection has finished reading.
     if (addedReadableFile) await generateAIReviewer(true);
   }
   function renderChips() {
@@ -419,45 +418,79 @@ import * as THREE from 'three';
     node.textContent = message;
     node.className = 'ai-status' + (state ? ' ' + state : '');
   }
+  
   async function generateAIReviewer(automatic) {
     if (aiBusy) { aiPending = true; return; }
     var docs = files.filter(function (f) { return f.state === 'ok' && f.text.trim(); })
       .map(function (f) { return { name: f.name, text: f.text }; });
     var pasted = $('paste').value.trim();
     if (pasted) docs.push({ name: 'Pasted notes', text: pasted });
+    
     if (!docs.length) {
       if (!automatic) setAIStatus('Upload a readable file or paste your notes first.', 'bad');
       return;
     }
+    
     aiBusy = true; $('aiGenerate').disabled = true; $('aiGenerate').textContent = '✦ Examining files…';
     setAIStatus('AI is examining all readable material and building questions. Please wait…', 'busy');
+
     try {
-      var response = await fetch('/api/generate-reviewer', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ documents: docs, count: Number($('aiCount').value) || 20 })
+      // ==========================================
+      // ILAGAY DITO ANG BAGONG GEMINI API KEY MO
+      // ==========================================
+      var geminiKey ="AQ.Ab8RN6IDnG3BEeLY2WugbT7AdUBIZ0xPNdbMpEqqJJHB2tYFYQ"; 
+      var model = "gemini-3.5-flash-lite";
+
+      var combinedText = docs.map(function(d) { return "--- SOURCE: " + d.name + " ---\n" + d.text; }).join("\n\n");
+      
+      var prompt = "You are an expert teacher. Create exactly " + (Number($('aiCount').value) || 20) + " multiple-choice questions based on the following text. " +
+                   "Return ONLY a valid JSON array of objects. Do not include markdown formatting or backticks. " +
+                   "Each object must have this exact structure: " +
+                   "{\"question\": \"The question text\", \"options\": [\"Option A\", \"Option B\", \"Option C\", \"Option D\"], \"correctIndex\": 0, \"explanation\": \"Why it is correct\"}. " +
+                   "Make sure there are exactly 4 options and correctIndex is a number from 0 to 3.\n\n" +
+                   "TEXT:\n" + combinedText;
+
+      var response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + geminiKey, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json" }
+        })
       });
-      var payload = await response.json().catch(function () { return {}; });
-      if (!response.ok) throw new Error(payload.error || ('AI request failed (' + response.status + ').'));
-      if (!payload.questions || !payload.questions.length) throw new Error('The AI could not find enough supported material to create questions.');
-      var made = payload.questions.map(function (q, i) {
+
+      var payload = await response.json();
+      
+      if (!response.ok) {
+        throw new Error(payload.error ? payload.error.message : ('AI request failed (' + response.status + ').'));
+      }
+
+      var aiText = payload.candidates[0].content.parts[0].text;
+      var aiQuestions = JSON.parse(aiText);
+
+      if (!aiQuestions || !aiQuestions.length) throw new Error('The AI could not find enough supported material to create questions.');
+
+      var made = aiQuestions.map(function (q, i) {
         var opts = Array.isArray(q.options) ? q.options.map(clean) : [];
         var correct = Number(q.correctIndex);
         if (opts.length < 3 || opts.length > 5 || !Number.isInteger(correct) || correct < 0 || correct >= opts.length) return null;
-        return { prompt: clean(q.question), hint: clean(q.topic || q.explanation || 'AI reviewer'), opts: opts, correct: correct, id: 'ai-' + i + '-' + norm(q.question).slice(0, 70), explanation: clean(q.explanation || '') };
+        return { prompt: clean(q.question), hint: clean(q.explanation || 'AI reviewer'), opts: opts, correct: correct, id: 'ai-' + i + '-' + norm(q.question).slice(0, 70), explanation: clean(q.explanation || '') };
       }).filter(Boolean);
+
       if (!made.length) throw new Error('The AI response did not contain valid multiple-choice questions. Please try again.');
+      
       QS = made; QS.hasSource = true; updateCount();
       setAIStatus('Reviewer ready! AI created ' + made.length + ' questions from ' + docs.length + ' source' + (docs.length === 1 ? '' : 's') + '. Press Start running to play.', 'good');
     } catch (err) {
       var msg = err && err.message ? err.message : 'Unknown error';
-      if (/failed to fetch|networkerror/i.test(msg)) msg = 'Cannot reach the AI server. Start StudyDash with “npm start” and make sure your API key is set in .env.';
+      if (/failed to fetch|networkerror/i.test(msg)) msg = 'Cannot reach the AI server. Check your internet connection.';
       setAIStatus('AI generation unavailable: ' + msg + (QS.length ? ' Your existing local reviewer is still available.' : ''), 'bad');
     } finally {
       aiBusy = false; $('aiGenerate').disabled = false; $('aiGenerate').textContent = '✦ Generate Reviewer';
       if (aiPending) { aiPending = false; await generateAIReviewer(true); }
     }
   }
-  // FIX: call the defined function name (was generateReviewer -> ReferenceError).
+
   $('aiGenerate').addEventListener('click', function () { generateAIReviewer(false); });
 
   var SAMPLE = [
@@ -602,7 +635,6 @@ import * as THREE from 'three';
       answered: 0, streak: 0, best: 0, parts: [], shake: 0, t: 0, deadT: 0, wonT: 0,
       cause: null, wrong: null, shown: null, overShown: false, final: false,
       lanes: 3, hintUsed: false,
-      // Keep answer identity separate from the runner's animated position.
       selectedOption: 1, selectedGate: null
     };
     hideQ(); $('over').hidden = true;
@@ -653,12 +685,10 @@ import * as THREE from 'three';
       bd.style.background = LC[i % LC.length] || VIOLET;
       var tx = document.createElement('span'); tx.className = 'tx'; tx.textContent = t;
       b.appendChild(bd); b.appendChild(tx);
-      // Select this exact answer index. Do not infer A/B/C from a moving lane.
       b.addEventListener('click', function () { selectOption(g, i); });
       box.appendChild(b);
     });
     $('qcard').hidden = false; paintOpts();
-    // Re-clamp the lane to this question's option count as soon as it appears.
     setLane(G.lane);
   }
   function hideQ() { $('qcard').hidden = true; if (G) G.shown = null; }
