@@ -438,7 +438,7 @@ import * as THREE from 'three';
       // ==========================================
       // ILAGAY DITO ANG BAGONG GEMINI API KEY MO
       // ==========================================
-      var geminiKey ="AQ.Ab8RN6IDnG3BEeLY2WugbT7AdUBIZ0xPNdbMpEqqJJHB2tYFYQ"; 
+      var geminiKey ="AQ.Ab8RN6JsWUH6t_tJDz4T9DNyXt-fSe_otLjB75vGekkzrBo4Ow"; 
       var model = "gemini-3.5-flash-lite";
 
       var combinedText = docs.map(function(d) { return "--- SOURCE: " + d.name + " ---\n" + d.text; }).join("\n\n");
